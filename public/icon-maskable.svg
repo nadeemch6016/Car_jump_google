@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="skyBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1d3052" />
+      <stop offset="52%" stop-color="#6b4466" />
+      <stop offset="82%" stop-color="#e58034" />
+      <stop offset="100%" stop-color="#1e222a" />
+    </linearGradient>
+    <linearGradient id="sunGlow" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fff4c4" />
+      <stop offset="100%" stop-color="#ff9b3d" />
+    </linearGradient>
+    <linearGradient id="rampGrad" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#d98a16" />
+      <stop offset="100%" stop-color="#ffd046" />
+    </linearGradient>
+    <linearGradient id="nitroGrad" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0ea5e9" />
+      <stop offset="100%" stop-color="#7ef3ff" />
+    </linearGradient>
+    <linearGradient id="srMetal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fff7e2" />
+      <stop offset="55%" stop-color="#f7c24f" />
+      <stop offset="100%" stop-color="#d97724" />
+    </linearGradient>
+  </defs>
+
+  <!-- Full-bleed square sunset canvas for Android maskable safe zone -->
+  <rect width="512" height="512" fill="url(#skyBg)" />
+  <circle cx="332" cy="236" r="76" fill="url(#sunGlow)" opacity="0.90" />
+  <path d="M0 362 L116 298 L216 346 L326 286 L432 338 L512 310 L512 512 L0 512 Z" fill="#2c2435" opacity="0.72" />
+  <path d="M0 378 L512 378 L512 512 L0 512 Z" fill="#1e222a" />
+
+  <!-- Foreground mark scaled comfortably inside central 72% safe circle -->
+  <g transform="translate(256 266) scale(0.72) translate(-256 -286)">
+    <path d="M88 332 L318 138 L368 138 L142 332 Z" fill="url(#nitroGrad)" />
+    <path d="M116 366 L378 228 L378 366 Z" fill="url(#rampGrad)" stroke="#141820" stroke-width="11" stroke-linejoin="round" />
+    <text x="256" y="458" text-anchor="middle" font-family="Arial Black, Impact, sans-serif" font-weight="900" font-style="italic" font-size="88" letter-spacing="4" fill="url(#srMetal)" stroke="#11151d" stroke-width="11" paint-order="stroke fill">STUNT</text>
+  </g>
+</svg>

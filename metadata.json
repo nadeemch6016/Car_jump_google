@@ -1,0 +1,6 @@
+{
+  "name": "StuntRacer",
+  "description": "3D sunset highway stunt driving game with a physics-driven muscle car, nitro boost flames, yellow stunt ramps, and interactive garage customization.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
