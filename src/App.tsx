@@ -61,6 +61,10 @@ const INITIAL_TELEMETRY: HudTelemetry = {
   muted: false,
   cameraMode: 'chase',
   lastStuntEvent: null,
+  playerX: 4.9,
+  playerZ: 2.0,
+  playerYaw: 0,
+  rivals: [],
 };
 
 export default function App() {

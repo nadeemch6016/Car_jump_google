@@ -7,6 +7,7 @@ import {
   RampDef,
   StuntEvent,
   SurfaceSample,
+  WorldLandmark,
 } from './types';
 
 /** World layout constants shared between physics and 3D builder */
@@ -134,6 +135,26 @@ export const HIGHWAY_BARRIERS: AabbBarrier[] = [
   { x: -42, z: -192, halfW: 7.5, halfL: 11.5, height: 7.0 },
   { x: -30, z: -96, halfW: 3.4, halfL: 1.5, height: 2.8 }, // shipping container pair
   { x: -34, z: -165, halfW: 1.6, halfL: 4.5, height: 2.8 }, // shipping container
+  // Landmark towers (audit fix: previously missing collision boxes!)
+  { x: -28, z: -148, halfW: 2.2, halfL: 2.2, height: 15.0 }, // industrial water tower
+  { x: -62, z: -62, halfW: 1.8, halfL: 1.8, height: 10.0 },  // south watchtower
+  { x: -24, z: -178, halfW: 1.8, halfL: 1.8, height: 9.5 },  // north watchtower
+  { x: -78, z: -142, halfW: 3.4, halfL: 3.4, height: 46.0 }, // hillside radio tower
+  // Steel highway overpass bridge piers (tucked safely outside shoulders)
+  { x: -13.6, z: -120, halfW: 1.0, halfL: 1.4, height: 10.5 },
+  { x: 13.6, z: -120, halfW: 1.0, halfL: 1.4, height: 10.5 },
+  { x: -13.6, z: -240, halfW: 1.0, halfL: 1.4, height: 10.5 },
+  { x: 13.6, z: -240, halfW: 1.0, halfL: 1.4, height: 10.5 },
+];
+
+/** Shared navigation landmarks for 3D scenery and the 2D minimap */
+export const WORLD_LANDMARKS: WorldLandmark[] = [
+  { id: 'bridge_south', label: 'Gantry Bridge', shortTag: 'B1', x: 0, z: -120, kind: 'bridge', colorHex: '#38bdf8' },
+  { id: 'bridge_north', label: 'Apex Overpass', shortTag: 'B2', x: 0, z: -240, kind: 'bridge', colorHex: '#38bdf8' },
+  { id: 'water_tower', label: 'Water Tower', shortTag: 'W', x: -28, z: -148, kind: 'water', colorHex: '#94a3b8' },
+  { id: 'radio_tower', label: 'Radio Tower', shortTag: 'T', x: -78, z: -142, kind: 'tower', colorHex: '#ef4444' },
+  { id: 'industrial', label: 'Valley Base', shortTag: 'H', x: -46, z: -78, kind: 'warehouse', colorHex: '#f5b82e' },
+  { id: 'turnaround', label: 'North Arch', shortTag: 'N', x: 0, z: -328, kind: 'turnaround', colorHex: '#f4cf58' },
 ];
 
 /** Deterministic smooth value noise for rolling valley terrain */

@@ -122,6 +122,16 @@ export interface AabbBarrier {
   height: number;
 }
 
+export interface WorldLandmark {
+  id: string;
+  label: string;
+  shortTag: string;
+  x: number;
+  z: number;
+  kind: 'bridge' | 'tower' | 'water' | 'warehouse' | 'turnaround';
+  colorHex: string;
+}
+
 export interface SurfaceSample {
   height: number;
   normalX: number;
@@ -213,6 +223,10 @@ export interface HudTelemetry {
   muted: boolean;
   cameraMode: CameraMode;
   lastStuntEvent: StuntEvent | null;
+  playerX: number;
+  playerZ: number;
+  playerYaw: number;
+  rivals: Array<{ x: number; z: number; color: string }>;
 }
 
 export const CAR_PAINTS: CarPaintOption[] = [

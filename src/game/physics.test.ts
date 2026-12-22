@@ -109,3 +109,17 @@ test('resetCarToHighway restores car flat on road with zero velocity', () => {
   assert.equal(s.grounded, true);
   assert.equal(s.speedKmh, 0);
 });
+
+test('all major tower landmarks and bridge piers have matching collision boxes', async () => {
+  const { HIGHWAY_BARRIERS, WORLD_LANDMARKS } = await import('./physics');
+  const hasBoxNear = (tx: number, tz: number, tol = 2.0) =>
+    HIGHWAY_BARRIERS.some((b) => Math.abs(b.x - tx) <= tol && Math.abs(b.z - tz) <= tol);
+
+  assert.ok(hasBoxNear(-28, -148), 'Water tower must have a collision box');
+  assert.ok(hasBoxNear(-62, -62), 'South watchtower must have a collision box');
+  assert.ok(hasBoxNear(-24, -178), 'North watchtower must have a collision box');
+  assert.ok(hasBoxNear(-78, -142), 'Radio tower must have a collision box');
+  assert.ok(hasBoxNear(-13.6, -120) && hasBoxNear(13.6, -120), 'Gantry bridge piers must collide');
+  assert.ok(hasBoxNear(-13.6, -240) && hasBoxNear(13.6, -240), 'Apex overpass piers must collide');
+  assert.ok(WORLD_LANDMARKS.length >= 6, 'Minimap landmark registry must include towers & bridges');
+});

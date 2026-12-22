@@ -892,7 +892,33 @@ export function buildSunsetSkyDome(sunDir: THREE.Vector3): THREE.Mesh {
   return new THREE.Mesh(skyGeo, skyMat);
 }
 
-/** Build terrain, highway, jersey barriers, industrial base, water tower, radio tower, mountains & layered pines */
+/** Generate a crisp roadside highway sign canvas texture */
+function createRoadSignTexture(title: string, subtitle: string, accentHex = '#f5b82e'): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 192;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#0f3d2e';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.strokeStyle = '#e8eef0';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(12, 12, c.width - 24, c.height - 24);
+  ctx.fillStyle = accentHex;
+  ctx.fillRect(28, 30, 12, c.height - 60);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 54px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(title, 58, 76);
+  ctx.fillStyle = '#d1fae5';
+  ctx.font = 'bold 30px sans-serif';
+  ctx.fillText(subtitle, 58, 134);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Build terrain, highway, instanced barriers/lamps/posts, bridges, roadside signs, industrial base, water tower, radio tower & layered pines */
 export function buildWorldEnvironment(
   textures: ProceduralTexturePack,
   initialTreeCount = 310,
@@ -901,13 +927,26 @@ export function buildWorldEnvironment(
   towerBeacon: THREE.Mesh;
   setTreeCount: (count: number) => void;
   applyMapTheme: (theme: MapThemeDef) => void;
+  dispose: () => void;
 } {
   const group = new THREE.Group();
+  const disposableGeos: THREE.BufferGeometry[] = [];
+  const disposableMats: THREE.Material[] = [];
+  const disposableTex: THREE.Texture[] = [];
+
+  const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    disposableGeos.push(g);
+    return g;
+  };
+  const trackMat = <T extends THREE.Material>(m: T): T => {
+    disposableMats.push(m);
+    return m;
+  };
 
   // 1. Sculpted rolling valley terrain mesh with rich grass, dirt & rock blending
   const terrainW = 460;
   const terrainL = 620;
-  const terrainGeo = new THREE.PlaneGeometry(terrainW, terrainL, 96, 128);
+  const terrainGeo = trackGeo(new THREE.PlaneGeometry(terrainW, terrainL, 96, 128));
   terrainGeo.rotateX(-Math.PI / 2);
   terrainGeo.translate(0, 0, -135);
 
@@ -941,24 +980,25 @@ export function buildWorldEnvironment(
   terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   terrainGeo.computeVertexNormals();
 
-  const terrainMat = new THREE.MeshStandardMaterial({
+  const terrainMat = trackMat(new THREE.MeshStandardMaterial({
     map: textures.grassMap,
     vertexColors: true,
     roughness: 0.96,
     metalness: 0.0,
     envMapIntensity: 0.25,
-  });
+  }));
   const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
   terrainMesh.receiveShadow = true;
+  terrainMesh.frustumCulled = true;
   group.add(terrainMesh);
 
-  // 2. Distant atmospheric mountain silhouette ring behind valley horizon (gives massive scale!)
-  const mountainMat = new THREE.MeshStandardMaterial({
+  // 2. Distant atmospheric mountain silhouette ring behind valley horizon (instanced shared ConeGeometry)
+  const mountainMat = trackMat(new THREE.MeshStandardMaterial({
     color: 0x3b3544,
     roughness: 0.95,
     metalness: 0.0,
     envMapIntensity: 0.15,
-  });
+  }));
   const mtnPositions = [
     [-210, -410, 95, 62],
     [-95, -455, 110, 74],
@@ -967,18 +1007,27 @@ export function buildWorldEnvironment(
     [275, -330, 95, 58],
     [-275, -260, 88, 54],
   ];
-  for (const [mx, mz, rad, mh] of mtnPositions) {
-    const mtn = new THREE.Mesh(new THREE.ConeGeometry(rad, mh, 7), mountainMat);
-    mtn.position.set(mx, mh * 0.36 - 8, mz);
-    mtn.rotation.y = mx * 0.03;
-    group.add(mtn);
+  const mtnGeo = trackGeo(new THREE.ConeGeometry(1, 1, 7));
+  const mtnIM = new THREE.InstancedMesh(mtnGeo, mountainMat, mtnPositions.length);
+  const dummy = new THREE.Object3D();
+  for (let i = 0; i < mtnPositions.length; i++) {
+    const [mx, mz, rad, mh] = mtnPositions[i];
+    dummy.position.set(mx, mh * 0.36 - 8, mz);
+    dummy.rotation.set(0, mx * 0.03, 0);
+    dummy.scale.set(rad, mh, rad);
+    dummy.updateMatrix();
+    mtnIM.setMatrixAt(i, dummy.matrix);
   }
+  mtnIM.instanceMatrix.needsUpdate = true;
+  mtnIM.computeBoundingSphere();
+  mtnIM.frustumCulled = true;
+  group.add(mtnIM);
 
-  // 3. Divided dark weathered asphalt highway with roughness map for golden sunset track sheen
+  // 3. Divided dark weathered asphalt highway
   const roadLen = HIGHWAY_MAX_Z - HIGHWAY_MIN_Z;
-  const roadGeo = new THREE.PlaneGeometry(HIGHWAY_HALF_WIDTH * 2, roadLen);
+  const roadGeo = trackGeo(new THREE.PlaneGeometry(HIGHWAY_HALF_WIDTH * 2, roadLen));
   roadGeo.rotateX(-Math.PI / 2);
-  const roadMat = new THREE.MeshStandardMaterial({
+  const roadMat = trackMat(new THREE.MeshStandardMaterial({
     map: textures.asphaltMap,
     bumpMap: textures.asphaltBump,
     bumpScale: 0.028,
@@ -986,118 +1035,300 @@ export function buildWorldEnvironment(
     roughness: 0.90,
     metalness: 0.02,
     envMapIntensity: 0.24,
-  });
+  }));
   const road = new THREE.Mesh(roadGeo, roadMat);
   road.position.set(0, 0.05, (HIGHWAY_MIN_Z + HIGHWAY_MAX_Z) * 0.5);
   road.receiveShadow = true;
+  road.frustumCulled = true;
   group.add(road);
 
   // 4. Dirt service yard next to industrial warehouses
-  const dirtGeo = new THREE.PlaneGeometry(34, 165);
+  const dirtGeo = trackGeo(new THREE.PlaneGeometry(34, 165));
   dirtGeo.rotateX(-Math.PI / 2);
-  const dirtMat = new THREE.MeshStandardMaterial({
+  const dirtMat = trackMat(new THREE.MeshStandardMaterial({
     map: textures.dirtMap,
     color: 0xffffff,
     roughness: 0.96,
     metalness: 0.0,
     envMapIntensity: 0.2,
-  });
+  }));
   const dirtYard = new THREE.Mesh(dirtGeo, dirtMat);
   dirtYard.position.set(-34, 0.06, -128);
   dirtYard.receiveShadow = true;
+  dirtYard.frustumCulled = true;
   group.add(dirtYard);
 
-  // 5. Concrete Jersey Barriers along median & highway shoulders
-  const barrierMat = new THREE.MeshStandardMaterial({
+  // 5. Instanced Concrete Jersey Barriers (single draw call for all highway barriers!)
+  const barrierMat = trackMat(new THREE.MeshStandardMaterial({
     map: textures.concreteMap,
     color: 0xffffff,
     roughness: 0.90,
     metalness: 0.03,
     envMapIntensity: 0.25,
-  });
-  for (let i = 0; i < HIGHWAY_BARRIERS.length; i++) {
-    const b = HIGHWAY_BARRIERS[i];
-    if (b.height > 1.5) continue;
-    const wall = new THREE.Mesh(
-      new THREE.BoxGeometry(b.halfW * 2, b.height, b.halfL * 2),
-      barrierMat,
-    );
-    wall.position.set(b.x, b.height * 0.5, b.z);
-    wall.castShadow = true;
-    wall.receiveShadow = true;
-    group.add(wall);
+  }));
+  const wallBarriers = HIGHWAY_BARRIERS.filter((b) => b.height <= 1.5);
+  const unitBoxGeo = trackGeo(new THREE.BoxGeometry(1, 1, 1));
+  const barrierIM = new THREE.InstancedMesh(unitBoxGeo, barrierMat, wallBarriers.length);
+  for (let i = 0; i < wallBarriers.length; i++) {
+    const b = wallBarriers[i];
+    dummy.position.set(b.x, b.height * 0.5, b.z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(b.halfW * 2, b.height, b.halfL * 2);
+    dummy.updateMatrix();
+    barrierIM.setMatrixAt(i, dummy.matrix);
   }
+  barrierIM.instanceMatrix.needsUpdate = true;
+  barrierIM.computeBoundingSphere();
+  barrierIM.castShadow = true;
+  barrierIM.receiveShadow = true;
+  barrierIM.frustumCulled = true;
+  group.add(barrierIM);
 
-  // 6. Highway Street Lamps along east edge with warm non-blinding amber bulbs
-  const poleMat = new THREE.MeshStandardMaterial({ color: 0x2c3036, metalness: 0.72, roughness: 0.38 });
-  const lampHeadMat = new THREE.MeshStandardMaterial({
+  // 5b. Instanced Coastal / Shoulder Guardrail Beams & Reflective Guide Posts
+  const steelBeamMat = trackMat(new THREE.MeshStandardMaterial({
+    color: 0x8f98a6,
+    metalness: 0.72,
+    roughness: 0.42,
+  }));
+  const reflectorAmberMat = trackMat(new THREE.MeshStandardMaterial({
+    color: 0xffd066,
+    emissive: new THREE.Color(0xff9e2c),
+    emissiveIntensity: 1.85,
+  }));
+  const postPositions: number[] = [];
+  for (let z = -316; z <= 70; z += 14) {
+    postPositions.push(z);
+  }
+  const railPostGeo = trackGeo(new THREE.BoxGeometry(0.14, 1.32, 0.14));
+  const railCapGeo = trackGeo(new THREE.BoxGeometry(0.18, 0.22, 0.12));
+  const postIM = new THREE.InstancedMesh(railPostGeo, steelBeamMat, postPositions.length);
+  const reflectorIM = new THREE.InstancedMesh(railCapGeo, reflectorAmberMat, postPositions.length);
+  for (let i = 0; i < postPositions.length; i++) {
+    const z = postPositions[i];
+    dummy.position.set(11.4, 0.66, z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    postIM.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(11.24, 1.24, z);
+    dummy.updateMatrix();
+    reflectorIM.setMatrixAt(i, dummy.matrix);
+  }
+  postIM.instanceMatrix.needsUpdate = true;
+  postIM.computeBoundingSphere();
+  postIM.frustumCulled = true;
+  reflectorIM.instanceMatrix.needsUpdate = true;
+  reflectorIM.computeBoundingSphere();
+  reflectorIM.frustumCulled = true;
+  group.add(postIM, reflectorIM);
+
+  // Continuous metallic rail strip capping east shoulder jersey barrier
+  const eastRailGeo = trackGeo(new THREE.BoxGeometry(0.14, 0.24, 392));
+  const eastRail = new THREE.Mesh(eastRailGeo, steelBeamMat);
+  eastRail.position.set(11.12, 1.12, -122);
+  eastRail.frustumCulled = true;
+  group.add(eastRail);
+
+  // 6. Instanced Highway Street Lamps (3 draw calls total instead of 27!)
+  const poleMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x2c3036, metalness: 0.72, roughness: 0.38 }));
+  const lampHeadMat = trackMat(new THREE.MeshStandardMaterial({
     color: 0xffd584,
     emissive: new THREE.Color(0xff9d36),
     emissiveIntensity: 1.55,
-  });
+  }));
+  const lampZs: number[] = [];
   for (let z = -310; z <= 55; z += 44) {
-    const lampGroup = new THREE.Group();
-    lampGroup.position.set(12.2, 0, z);
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.14, 7.6, 8), poleMat);
-    pole.position.y = 3.8;
-    lampGroup.add(pole);
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.12, 0.12), poleMat);
-    arm.position.set(-1.0, 7.5, 0);
-    lampGroup.add(arm);
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.15, 0.28), lampHeadMat);
-    head.position.set(-1.85, 7.38, 0);
-    lampGroup.add(head);
-    group.add(lampGroup);
+    lampZs.push(z);
   }
+  const lampPoleGeo = trackGeo(new THREE.CylinderGeometry(0.085, 0.14, 7.6, 8));
+  const lampArmGeo = trackGeo(new THREE.BoxGeometry(2.1, 0.12, 0.12));
+  const lampHeadGeo = trackGeo(new THREE.BoxGeometry(0.62, 0.15, 0.28));
+
+  const poleIM = new THREE.InstancedMesh(lampPoleGeo, poleMat, lampZs.length);
+  const armIM = new THREE.InstancedMesh(lampArmGeo, poleMat, lampZs.length);
+  const headIM = new THREE.InstancedMesh(lampHeadGeo, lampHeadMat, lampZs.length);
+  for (let i = 0; i < lampZs.length; i++) {
+    const z = lampZs[i];
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+
+    dummy.position.set(12.2, 3.8, z);
+    dummy.updateMatrix();
+    poleIM.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(11.2, 7.5, z);
+    dummy.updateMatrix();
+    armIM.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(10.35, 7.38, z);
+    dummy.updateMatrix();
+    headIM.setMatrixAt(i, dummy.matrix);
+  }
+  [poleIM, armIM, headIM].forEach((im) => {
+    im.instanceMatrix.needsUpdate = true;
+    im.computeBoundingSphere();
+    im.frustumCulled = true;
+    group.add(im);
+  });
+
+  // 6b. Distinct Navigation Landmarks: 2 Steel Highway Overpass Bridges + North Arch + Roadside Signs
+  const accentStripMat = trackMat(new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: new THREE.Color(0x0ea5e9),
+    emissiveIntensity: 1.5,
+  }));
+  const concretePierMat = trackMat(new THREE.MeshStandardMaterial({
+    map: textures.concreteMap,
+    color: 0xcbd5e1,
+    roughness: 0.88,
+    metalness: 0.08,
+  }));
+
+  const buildOverpassBridge = (z: number, title: string, accentHex: string) => {
+    const bridge = new THREE.Group();
+    bridge.position.set(0, 0, z);
+    // Piers match HIGHWAY_BARRIERS collision boxes at x: ±13.6
+    const pierGeo = trackGeo(new THREE.BoxGeometry(1.8, 9.6, 2.4));
+    for (const sx of [-13.6, 13.6]) {
+      const pier = new THREE.Mesh(pierGeo, concretePierMat);
+      pier.position.set(sx, 4.8, 0);
+      pier.castShadow = true;
+      pier.receiveShadow = true;
+      bridge.add(pier);
+    }
+    // Elevated truss span deck (clear height ~8.6m so mega ramp jumps pass underneath!)
+    const deck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(30.4, 1.35, 3.2)), poleMat);
+    deck.position.set(0, 9.4, 0);
+    deck.castShadow = true;
+    bridge.add(deck);
+
+    // Top steel guard rail beams
+    const rail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(30.6, 0.28, 0.28)), steelBeamMat);
+    rail.position.set(0, 10.3, 1.48);
+    bridge.add(rail);
+    const railBack = rail.clone();
+    railBack.position.z = -1.48;
+    bridge.add(railBack);
+
+    // Glowing clearance strip facing northbound players
+    const strip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(24.0, 0.16, 0.12)), accentStripMat);
+    strip.position.set(0, 8.75, 1.62);
+    bridge.add(strip);
+
+    // Overhead highway landmark gantry sign
+    const signTex = createRoadSignTexture(title, 'EXPRESS LANE ▲', accentHex);
+    disposableTex.push(signTex);
+    const signMat = trackMat(new THREE.MeshStandardMaterial({
+      map: signTex,
+      roughness: 0.48,
+      metalness: 0.15,
+    }));
+    const signPanel = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(7.2, 2.2)), signMat);
+    signPanel.position.set(4.8, 9.65, 1.68);
+    bridge.add(signPanel);
+
+    group.add(bridge);
+  };
+
+  buildOverpassBridge(-120, 'GANTRY BRIDGE', '#38bdf8');
+  buildOverpassBridge(-240, 'APEX OVERPASS', '#f5b82e');
+
+  // North turnaround landmark arch at z = -328
+  const northArch = new THREE.Group();
+  northArch.position.set(0, 0, -328);
+  const archGoldMat = trackMat(new THREE.MeshStandardMaterial({
+    color: 0xf5b82e,
+    roughness: 0.45,
+    metalness: 0.35,
+    emissive: new THREE.Color(0xd97706),
+    emissiveIntensity: 0.35,
+  }));
+  const archLegGeo = trackGeo(new THREE.CylinderGeometry(0.45, 0.58, 11.5, 10));
+  for (const sx of [-12.6, 12.6]) {
+    const leg = new THREE.Mesh(archLegGeo, archGoldMat);
+    leg.position.set(sx, 5.75, 0);
+    northArch.add(leg);
+  }
+  const archBeam = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(27.0, 1.4, 1.4)), poleMat);
+  archBeam.position.set(0, 11.6, 0);
+  northArch.add(archBeam);
+  const archGlow = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(22.5, 0.25, 0.25)), accentStripMat);
+  archGlow.position.set(0, 10.9, 0.72);
+  northArch.add(archGlow);
+  group.add(northArch);
+
+  // Roadside distance & direction signs on right shoulder
+  const buildRoadsideSign = (x: number, z: number, title: string, subtitle: string, accent: string) => {
+    const sGroup = new THREE.Group();
+    sGroup.position.set(x, 0, z);
+    const legGeo = trackGeo(new THREE.CylinderGeometry(0.08, 0.1, 4.2, 6));
+    for (const sx of [-1.2, 1.2]) {
+      const leg = new THREE.Mesh(legGeo, poleMat);
+      leg.position.set(sx, 2.1, 0);
+      sGroup.add(leg);
+    }
+    const tex = createRoadSignTexture(title, subtitle, accent);
+    disposableTex.push(tex);
+    const sMat = trackMat(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.52, metalness: 0.12 }));
+    const board = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.2, 1.55, 0.14)), poleMat);
+    board.position.set(0, 3.85, 0);
+    sGroup.add(board);
+    const face = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(4.0, 1.42)), sMat);
+    face.position.set(0, 3.85, 0.08);
+    sGroup.add(face);
+    group.add(sGroup);
+  };
+
+  buildRoadsideSign(14.4, -56, 'VALLEY BASE', 'EXIT LEFT  ·  0.2 KM', '#f5b82e');
+  buildRoadsideSign(14.4, -182, 'APEX OVERPASS', 'STUNT ZONE · 60M', '#38bdf8');
 
   // 7. Bright Yellow Stunt Ramps
   for (let i = 0; i < STUNT_RAMPS.length; i++) {
     group.add(buildStuntRamp(STUNT_RAMPS[i], textures));
   }
 
-  // 8. Industrial Valley Compound (warehouses with warm clerestory windows + vents + water tower + containers)
-  const warehouseWallMat = new THREE.MeshStandardMaterial({
+  // 8. Industrial Valley Compound (warehouses + vents + water tower + watchtowers + containers)
+  const warehouseWallMat = trackMat(new THREE.MeshStandardMaterial({
     map: textures.warehouseMap,
     color: 0xffffff,
     roughness: 0.86,
     metalness: 0.22,
     envMapIntensity: 0.35,
-  });
-  const roofMat = new THREE.MeshStandardMaterial({
+  }));
+  const roofMat = trackMat(new THREE.MeshStandardMaterial({
     color: 0x3b3531,
     roughness: 0.82,
     metalness: 0.28,
-  });
-  const doorMat = new THREE.MeshStandardMaterial({
+  }));
+  const doorMat = trackMat(new THREE.MeshStandardMaterial({
     color: 0x22262b,
     roughness: 0.68,
     metalness: 0.4,
-  });
+  }));
 
   const buildWarehouse = (x: number, z: number, w: number, l: number, h: number) => {
     const wh = new THREE.Group();
     wh.position.set(x, groundHeightAt(x, z), z);
-    const box = new THREE.Mesh(new THREE.BoxGeometry(w, h, l), warehouseWallMat);
+    const box = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, h, l)), warehouseWallMat);
     box.position.y = h * 0.5;
     box.castShadow = true;
     box.receiveShadow = true;
     wh.add(box);
-    const roofGeo = new THREE.ConeGeometry(Math.hypot(w, l) * 0.56, 2.3, 4);
+    const roofGeo = trackGeo(new THREE.ConeGeometry(Math.hypot(w, l) * 0.56, 2.3, 4));
     roofGeo.rotateY(Math.PI / 4);
     roofGeo.scale((w / Math.hypot(w, l)) * 1.44, 1, (l / Math.hypot(w, l)) * 1.44);
     const roof = new THREE.Mesh(roofGeo, roofMat);
     roof.position.y = h + 1.1;
     roof.castShadow = true;
     wh.add(roof);
-    // Rooftop ventilation stacks
     for (const vz of [-l * 0.18, l * 0.18]) {
-      const vent = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.55, 1.3, 8), poleMat);
+      const vent = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.45, 0.55, 1.3, 8)), poleMat);
       vent.position.set(0, h + 2.2, vz);
       wh.add(vent);
     }
-    // Loading bay doors facing highway
     for (const dz of [-l * 0.24, l * 0.24]) {
-      const door = new THREE.Mesh(new THREE.BoxGeometry(0.2, h * 0.55, 3.8), doorMat);
+      const door = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.2, h * 0.55, 3.8)), doorMat);
       door.position.set(w * 0.5 + 0.02, h * 0.275, dz);
       wh.add(door);
     }
@@ -1108,47 +1339,49 @@ export function buildWorldEnvironment(
   buildWarehouse(-58, -145, 16.5, 20.5, 5.6);
   buildWarehouse(-42, -192, 14.5, 22.5, 6.2);
 
-  // Industrial cylindrical water tower on steel legs (matches poster!)
+  // Industrial cylindrical water tower on steel legs
   const wtBase = new THREE.Group();
   wtBase.position.set(-28, groundHeightAt(-28, -148), -148);
+  const wtLegGeo = trackGeo(new THREE.CylinderGeometry(0.14, 0.18, 11.5, 6));
   for (const sx of [-1.8, 1.8]) {
     for (const sz of [-1.8, 1.8]) {
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 11.5, 6), poleMat);
+      const leg = new THREE.Mesh(wtLegGeo, poleMat);
       leg.position.set(sx, 5.75, sz);
       wtBase.add(leg);
     }
   }
   const tank = new THREE.Mesh(
-    new THREE.CylinderGeometry(3.2, 3.2, 5.4, 14),
-    new THREE.MeshStandardMaterial({ color: 0x626b75, roughness: 0.65, metalness: 0.45 }),
+    trackGeo(new THREE.CylinderGeometry(3.2, 3.2, 5.4, 14)),
+    trackMat(new THREE.MeshStandardMaterial({ color: 0x626b75, roughness: 0.65, metalness: 0.45 })),
   );
   tank.position.y = 13.8;
   wtBase.add(tank);
-  const tankRoof = new THREE.Mesh(new THREE.ConeGeometry(3.5, 2.2, 14), roofMat);
+  const tankRoof = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(3.5, 2.2, 14)), roofMat);
   tankRoof.position.y = 17.5;
   wtBase.add(tankRoof);
   group.add(wtBase);
 
-  // Watchtowers
-  const woodMat = new THREE.MeshStandardMaterial({ color: 0x4f3e2c, roughness: 0.92, metalness: 0.05 });
+  // Watchtowers (shared leg geometry)
+  const woodMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x4f3e2c, roughness: 0.92, metalness: 0.05 }));
   const buildWatchtower = (x: number, z: number, height: number) => {
     const wt = new THREE.Group();
     wt.position.set(x, groundHeightAt(x, z), z);
+    const legGeo = trackGeo(new THREE.BoxGeometry(0.24, height, 0.24));
     for (const sx of [-1.2, 1.2]) {
       for (const sz of [-1.2, 1.2]) {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.24, height, 0.24), woodMat);
+        const leg = new THREE.Mesh(legGeo, woodMat);
         leg.position.set(sx, height * 0.5, sz);
         leg.castShadow = true;
         wt.add(leg);
       }
     }
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.3, 3.6), woodMat);
+    const deck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.6, 0.3, 3.6)), woodMat);
     deck.position.y = height;
     wt.add(deck);
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(2.8, 2.3, 2.8), warehouseWallMat);
+    const cabin = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.8, 2.3, 2.8)), warehouseWallMat);
     cabin.position.y = height + 1.25;
     wt.add(cabin);
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(3.7, 0.28, 3.7), roofMat);
+    const roof = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.7, 0.28, 3.7)), roofMat);
     roof.position.y = height + 2.55;
     wt.add(roof);
     group.add(wt);
@@ -1158,39 +1391,40 @@ export function buildWorldEnvironment(
   buildWatchtower(-24, -178, 7.0);
 
   // Ribbed shipping containers
-  const rustRed = new THREE.MeshStandardMaterial({
+  const rustRed = trackMat(new THREE.MeshStandardMaterial({
     map: textures.containerMap,
     color: 0x9b3b2e,
     roughness: 0.78,
     metalness: 0.3,
-  });
-  const steelBlue = new THREE.MeshStandardMaterial({
+  }));
+  const steelBlue = trackMat(new THREE.MeshStandardMaterial({
     map: textures.containerMap,
     color: 0x3b5870,
     roughness: 0.76,
     metalness: 0.32,
-  });
-  const c1 = new THREE.Mesh(new THREE.BoxGeometry(6.6, 2.7, 2.6), rustRed);
+  }));
+  const c1 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.6, 2.7, 2.6)), rustRed);
   c1.position.set(-30, 1.35, -96);
   c1.castShadow = true;
   group.add(c1);
 
-  const c2 = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.7, 8.6), steelBlue);
+  const c2 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.6, 2.7, 8.6)), steelBlue);
   c2.position.set(-34, 1.35, -165);
   c2.castShadow = true;
   group.add(c2);
 
-  // 9. Tall Red-and-White Lattice Radio Tower on the West Hillside
+  // 9. Tall Red-and-White Lattice Radio Tower on the West Hillside (reuses shared strut & ring geometries)
   const towerX = -78;
   const towerZ = -142;
   const towerBaseY = groundHeightAt(towerX, towerZ);
   const towerGroup = new THREE.Group();
   towerGroup.position.set(towerX, towerBaseY, towerZ);
 
-  const towerRed = new THREE.MeshStandardMaterial({ color: 0xa82e25, roughness: 0.58, metalness: 0.45 });
-  const towerWhite = new THREE.MeshStandardMaterial({ color: 0xd8d7d4, roughness: 0.60, metalness: 0.38 });
+  const towerRed = trackMat(new THREE.MeshStandardMaterial({ color: 0xa82e25, roughness: 0.58, metalness: 0.45 }));
+  const towerWhite = trackMat(new THREE.MeshStandardMaterial({ color: 0xd8d7d4, roughness: 0.60, metalness: 0.38 }));
   const towerHeight = 46;
   const levels = 7;
+  const unitStrutGeo = trackGeo(new THREE.CylinderGeometry(0.16, 0.22, 1, 6));
 
   for (let l = 0; l < levels; l++) {
     const t0 = l / levels;
@@ -1201,7 +1435,8 @@ export function buildWorldEnvironment(
     const r1 = 3.6 * (1 - t1 * 0.74);
     const mat = l % 2 === 0 ? towerRed : towerWhite;
 
-    const ring = new THREE.Mesh(new THREE.BoxGeometry(r1 * 2, 0.36, r1 * 2), mat);
+    const ring = new THREE.Mesh(unitBoxGeo, mat);
+    ring.scale.set(r1 * 2, 0.36, r1 * 2);
     ring.position.y = y1;
     towerGroup.add(ring);
 
@@ -1209,8 +1444,9 @@ export function buildWorldEnvironment(
     const segH = Math.hypot(r0 - r1, y1 - y0);
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
-        const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, segH, 6), mat);
+        const strut = new THREE.Mesh(unitStrutGeo, mat);
         strut.position.set(sx * (r0 + r1) * 0.5, midY, sz * (r0 + r1) * 0.5);
+        strut.scale.set(1, segH, 1);
         strut.rotation.z = sx * Math.atan2(r0 - r1, y1 - y0);
         strut.rotation.x = -sz * Math.atan2(r0 - r1, y1 - y0);
         towerGroup.add(strut);
@@ -1218,46 +1454,46 @@ export function buildWorldEnvironment(
     }
   }
 
-  const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.25, 10, 8), towerWhite);
+  const spire = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.08, 0.25, 10, 8)), towerWhite);
   spire.position.y = towerHeight + 5;
   towerGroup.add(spire);
 
-  const beaconMat = new THREE.MeshStandardMaterial({
+  const beaconMat = trackMat(new THREE.MeshStandardMaterial({
     color: 0xff3b2f,
     emissive: new THREE.Color(0xff2a1a),
     emissiveIntensity: 3.0,
-  });
-  const towerBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.55, 10, 8), beaconMat);
+  }));
+  const towerBeacon = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.55, 10, 8)), beaconMat);
   towerBeacon.position.y = towerHeight + 10.2;
   towerGroup.add(towerBeacon);
   group.add(towerGroup);
 
-  // 10. Rich 4-Tier Dark Evergreen Pine Forest (InstancedMesh) — rebuildable for Quality presets!
-  const trunkGeo = new THREE.CylinderGeometry(0.24, 0.36, 3.4, 6);
+  // 10. Rich 4-Tier Dark Evergreen Pine Forest (InstancedMesh + per-instance color variation!)
+  const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.24, 0.36, 3.4, 6));
   trunkGeo.translate(0, 1.7, 0);
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x3b2c1e, roughness: 0.96, envMapIntensity: 0.15 });
+  const trunkMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x3b2c1e, roughness: 0.96, envMapIntensity: 0.15 }));
 
-  const tier1Geo = new THREE.ConeGeometry(3.0, 4.2, 8);
+  const tier1Geo = trackGeo(new THREE.ConeGeometry(3.0, 4.2, 8));
   tier1Geo.translate(0, 4.0, 0);
-  const tier2Geo = new THREE.ConeGeometry(2.4, 3.9, 8);
+  const tier2Geo = trackGeo(new THREE.ConeGeometry(2.4, 3.9, 8));
   tier2Geo.translate(0, 6.2, 0);
-  const tier3Geo = new THREE.ConeGeometry(1.75, 3.6, 8);
+  const tier3Geo = trackGeo(new THREE.ConeGeometry(1.75, 3.6, 8));
   tier3Geo.translate(0, 8.3, 0);
-  const tier4Geo = new THREE.ConeGeometry(1.05, 3.0, 7);
+  const tier4Geo = trackGeo(new THREE.ConeGeometry(1.05, 3.0, 7));
   tier4Geo.translate(0, 10.1, 0);
 
-  const foliageMatDark = new THREE.MeshStandardMaterial({
+  const foliageMatDark = trackMat(new THREE.MeshStandardMaterial({
     color: 0x26381c,
     roughness: 0.97,
     metalness: 0.0,
     envMapIntensity: 0.2,
-  });
-  const foliageMatMid = new THREE.MeshStandardMaterial({
+  }));
+  const foliageMatMid = trackMat(new THREE.MeshStandardMaterial({
     color: 0x2f4422,
     roughness: 0.95,
     metalness: 0.0,
     envMapIntensity: 0.22,
-  });
+  }));
 
   const forestGroup = new THREE.Group();
   group.add(forestGroup);
@@ -1297,25 +1533,36 @@ export function buildWorldEnvironment(
     const f2IM = new THREE.InstancedMesh(tier2Geo, foliageMatMid, treeCoords.length);
     const f3IM = new THREE.InstancedMesh(tier3Geo, foliageMatDark, treeCoords.length);
     const f4IM = new THREE.InstancedMesh(tier4Geo, foliageMatMid, treeCoords.length);
-    const dummy = new THREE.Object3D();
+    const treeDummy = new THREE.Object3D();
+    const tint = new THREE.Color();
 
     for (let i = 0; i < treeCoords.length; i++) {
       const [tx, tz, sc] = treeCoords[i];
       const ty = groundHeightAt(tx, tz);
-      dummy.position.set(tx, ty - 0.18, tz);
-      dummy.rotation.set(0, rng() * Math.PI * 2, 0);
-      dummy.scale.set(sc, sc, sc);
-      dummy.updateMatrix();
-      trunkIM.setMatrixAt(i, dummy.matrix);
-      f1IM.setMatrixAt(i, dummy.matrix);
-      f2IM.setMatrixAt(i, dummy.matrix);
-      f3IM.setMatrixAt(i, dummy.matrix);
-      f4IM.setMatrixAt(i, dummy.matrix);
+      treeDummy.position.set(tx, ty - 0.18, tz);
+      treeDummy.rotation.set(0, rng() * Math.PI * 2, 0);
+      treeDummy.scale.set(sc, sc * (0.92 + rng() * 0.18), sc);
+      treeDummy.updateMatrix();
+      trunkIM.setMatrixAt(i, treeDummy.matrix);
+      f1IM.setMatrixAt(i, treeDummy.matrix);
+      f2IM.setMatrixAt(i, treeDummy.matrix);
+      f3IM.setMatrixAt(i, treeDummy.matrix);
+      f4IM.setMatrixAt(i, treeDummy.matrix);
+
+      // Subtle natural per-instance brightness/hue tint variation (±14%)
+      const lum = 0.86 + rng() * 0.28;
+      tint.setRGB(lum, lum * (0.96 + rng() * 0.08), lum * 0.94);
+      f1IM.setColorAt(i, tint);
+      f2IM.setColorAt(i, tint);
+      f3IM.setColorAt(i, tint);
+      f4IM.setColorAt(i, tint);
     }
     activeForestMeshes = [trunkIM, f1IM, f2IM, f3IM, f4IM];
     activeForestMeshes.forEach((im) => {
       im.instanceMatrix.needsUpdate = true;
+      if (im.instanceColor) im.instanceColor.needsUpdate = true;
       im.computeBoundingSphere();
+      im.frustumCulled = true;
       forestGroup.add(im);
     });
   };
@@ -1328,7 +1575,19 @@ export function buildWorldEnvironment(
     foliageMatMid.color.set(theme.foliageTintHex);
     mountainMat.color.set(theme.fogHex).multiplyScalar(0.62);
     dirtMat.color.set(theme.terrainTintHex);
+    accentStripMat.color.set(theme.accentHex);
+    accentStripMat.emissive.set(theme.accentHex);
   };
 
-  return { group, towerBeacon, setTreeCount, applyMapTheme };
+  const dispose = () => {
+    for (const old of activeForestMeshes) {
+      forestGroup.remove(old);
+      old.dispose();
+    }
+    disposableGeos.forEach((g) => g.dispose());
+    disposableMats.forEach((m) => m.dispose());
+    disposableTex.forEach((t) => t.dispose());
+  };
+
+  return { group, towerBeacon, setTreeCount, applyMapTheme, dispose };
 }

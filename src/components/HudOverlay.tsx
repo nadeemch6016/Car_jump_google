@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Award, Flag, Move, Pause, Settings, Trophy } from 'lucide-react';
+import { Award, Flag, Move, Pause, Settings, Trophy, Volume2, VolumeX } from 'lucide-react';
 import { GameSettings, HudTelemetry, InputState, StuntEvent } from '../game/types';
 import { formatDistanceLabel } from '../game/gameCatalog';
 import { SteeringSlider, SteeringWheel } from './SteeringControls';
+import { MinimapCanvas } from './MinimapCanvas';
 
 interface HudOverlayProps {
   telemetry: HudTelemetry;
@@ -26,6 +27,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   onOpenSettings,
   onCustomizeControls,
   onPause,
+  onToggleMute,
   onTouchInput,
 }) => {
   const [activeStunt, setActiveStunt] = useState<StuntEvent | null>(null);
@@ -149,6 +151,25 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               tabIndex={-1}
               onClick={(e) => {
                 e.currentTarget.blur();
+                onToggleMute();
+              }}
+              aria-label={telemetry.muted ? 'Unmute audio' : 'Mute audio'}
+              title={telemetry.muted ? 'Unmute [M]' : 'Mute [M]'}
+              data-testid="hud-mute-btn"
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg flex items-center justify-center bg-white/8 hover:bg-white/18 border transition-colors cursor-pointer"
+              style={{
+                color: telemetry.muted ? '#fb7185' : '#7ef3ff',
+                borderColor: telemetry.muted ? 'rgba(251, 113, 133, 0.45)' : 'rgba(255, 255, 255, 0.2)',
+              }}
+            >
+              {telemetry.muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            </button>
+
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
                 onCustomizeControls();
               }}
               aria-label="Drag controls layout"
@@ -231,6 +252,15 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           )}
         </div>
       </header>
+
+      {/* Lightweight 2D Canvas Minimap (bottom-left quadrant, cleanly above touch steering!) */}
+      <MinimapCanvas
+        playerX={telemetry.playerX}
+        playerZ={telemetry.playerZ}
+        playerYaw={telemetry.playerYaw}
+        rivals={telemetry.rivals}
+        className="fixed left-2.5 sm:left-4 bottom-[104px] sm:bottom-[120px] lg:bottom-[116px] z-10"
+      />
 
       {/* Bottom Perimeter Touch/Click Controls (supports PUBG-style custom positions & Buttons/Wheel/Slider!) */}
       {settings.controlLayout ? (

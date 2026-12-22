@@ -108,6 +108,7 @@ export class StuntRacerEngine {
   private towerBeacon: THREE.Mesh;
   private setTreeCount: (count: number) => void;
   private applyMapThemeFn: (theme: MapThemeDef) => void;
+  private disposeWorldFn: () => void;
   private audio: StuntAudioEngine;
   private settings: GameSettings;
 
@@ -287,6 +288,7 @@ export class StuntRacerEngine {
     this.towerBeacon = world.towerBeacon;
     this.setTreeCount = world.setTreeCount;
     this.applyMapThemeFn = world.applyMapTheme;
+    this.disposeWorldFn = world.dispose;
 
     // AI Rival Racers group
     this.scene.add(this.aiGroup);
@@ -719,12 +721,13 @@ export class StuntRacerEngine {
       });
     }
 
-    // Draw distance & sunset fog density
+    // Draw distance & active map atmospheric fog density (audit fix: preserves map theme density!)
     const dScale = Math.max(0.5, Math.min(1.8, next.drawDistance));
     this.camera.far = Math.round(1100 * dScale);
     this.camera.updateProjectionMatrix();
     if (this.scene.fog instanceof THREE.FogExp2) {
-      this.scene.fog.density = 0.0020 / dScale;
+      const theme = getMapThemeDef(this.mapId);
+      this.scene.fog.density = theme.fogDensity / dScale;
     }
 
     // Rebuild pine forest vegetation density when preset changes
@@ -1096,6 +1099,14 @@ export class StuntRacerEngine {
       muted: this.audio.isMuted(),
       cameraMode: this.cameraMode,
       lastStuntEvent: p.lastStuntEvent,
+      playerX: p.x,
+      playerZ: p.z,
+      playerYaw: p.yaw,
+      rivals: this.aiRivals.map((ai, i) => ({
+        x: ai.x,
+        z: ai.z,
+        color: AI_RIVAL_COLORS[i % AI_RIVAL_COLORS.length],
+      })),
     });
   }
 
@@ -1333,13 +1344,18 @@ export class StuntRacerEngine {
       this.updateParticles(dt);
       this.syncCarMesh(dt);
 
+      const latSpeed = this.physics.vx * rightX + this.physics.vz * rightZ;
       this.audio.updateContinuous({
         active: true,
         speedKmh: this.physics.speedKmh,
         gas: input.gas,
         boosting: this.physics.isBoosting,
-        drifting: this.physics.isDrifting || this.physics.isBraking,
+        drifting:
+          this.physics.isDrifting ||
+          (this.physics.isBraking && this.physics.speedKmh > 55 && Math.abs(this.physics.steerAngle) > 0.08),
         grounded: this.physics.grounded,
+        steerAngleRad: this.physics.steerAngle,
+        lateralSpeedMps: latSpeed,
       });
 
       this.telemetryTimer += dt;
@@ -1419,6 +1435,7 @@ export class StuntRacerEngine {
     window.removeEventListener('pointerup', this.handlePointerUp);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
     this.audio.dispose();
+    this.disposeWorldFn();
     this.textures.dispose();
     this.particleGeo.dispose();
     this.particleMat.dispose();
